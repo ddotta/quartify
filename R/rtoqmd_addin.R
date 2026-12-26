@@ -709,13 +709,8 @@ rtoqmd_addin <- function() {
 
             # If rendering, wait for index.html to be created
             if (render && create_book_val) {
-              book_dir <- if (!is.null(output_dir)) output_dir else "_book"
-              if (!file.path(book_dir) %in% c("_documentation", "_book")) {
-                book_dir <- file.path(dir_path, book_dir)
-              } else {
-                book_dir <- file.path(dir_path, book_dir)
-              }
-              index_file <- file.path(book_dir, "index.html")
+              book_base <- if (!is.null(output_dir) && nzchar(output_dir)) output_dir else dir_path
+              index_file <- file.path(book_base, "_book", "index.html")
 
               # Wait up to 60 seconds for index.html to be created
               max_wait <- 60

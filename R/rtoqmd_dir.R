@@ -2,7 +2,8 @@
 #'
 #' This function recursively searches for all R script files (.R) in a directory
 #' and its subdirectories, and converts each one to a Quarto markdown document (.qmd).
-#' The output files are created in the same directories as the input files.
+#' By default, output files are created in the same directories as the input files,
+#' or in \code{output_dir} if specified.
 #' 
 #' Supports all features of \code{\link{rtoqmd}}, including:
 #' \itemize{
@@ -20,7 +21,7 @@
 #' @param format Output format - always "html" (parameter kept for backward compatibility)
 #' @param theme Quarto theme for HTML output (default: NULL uses Quarto's default). See \url{https://quarto.org/docs/output-formats/html-themes.html}
 #' @param render_html Logical, whether to render the .qmd files to HTML after creation (default: FALSE)
-#' @param output_html_dir Directory path for HTML output files (optional, defaults to same directory as .qmd files)
+#' @param output_html_dir Directory path for HTML output files (optional, defaults to same directory as .qmd files, or \code{_book} inside the book directory when \code{create_book = TRUE})
 #' @param open_html Logical, whether to open the HTML files in browser after rendering (default: FALSE)
 #' @param code_fold Logical, whether to fold code blocks in HTML output (default: FALSE)
 #' @param number_sections Logical, whether to number sections automatically (default: TRUE)
@@ -29,7 +30,7 @@
 #' @param exclude_pattern Optional regular expression pattern to exclude certain files (default: NULL)
 #' @param create_book Logical, whether to create a Quarto book structure with _quarto.yml (default: TRUE)
 #' @param book_title Title for the Quarto book (default: "R Scripts Documentation")
-#' @param output_dir Output directory for the book (required if create_book=TRUE, default: NULL uses input_dir/output)
+#' @param output_dir Output directory for generated .qmd files (and book files when \code{create_book = TRUE}). Defaults to NULL, which writes .qmd files in the same directories as the input R scripts.
 #' @param language Language for the documentation ("en" or "fr", default: "en")
 #' @param use_styler Logical, whether to apply styler code formatting and show differences in tabsets (default: FALSE). Requires the styler package to be installed.
 #' @param use_lintr Logical, whether to run lintr code quality checks and display issues in tabsets (default: FALSE). Requires the lintr package to be installed.
@@ -90,6 +91,51 @@
 #'   )
 #' }
 #' }
+normalize_dir_path <- function(path, create = FALSE) {
+  expanded <- path.expand(path)
+  if (create && !dir.exists(expanded)) {
+    dir.create(expanded, recursive = TRUE, showWarnings = FALSE)
+  }
+  normalized <- normalizePath(expanded, winslash = "/", mustWork = FALSE)
+  if (nchar(normalized) > 1 && !grepl("^[A-Za-z]:/$", normalized)) {
+    normalized <- sub("/+$", "", normalized)
+  }
+  normalized
+}
+
+relative_dir_path <- function(from_dir, to_dir) {
+  from_parts <- strsplit(from_dir, "/")[[1]]
+  to_parts <- strsplit(to_dir, "/")[[1]]
+
+  common_len <- 0
+  max_len <- min(length(from_parts), length(to_parts))
+  for (i in seq_len(max_len)) {
+    if (from_parts[i] == to_parts[i]) {
+      common_len <- i
+    } else {
+      break
+    }
+  }
+
+  if (common_len == 0) {
+    return(to_dir)
+  }
+  if (common_len == length(from_parts) && common_len == length(to_parts)) {
+    return(".")
+  }
+  if (common_len == length(from_parts)) {
+    return(paste(to_parts[(common_len + 1):length(to_parts)], collapse = "/"))
+  }
+
+  ups <- length(from_parts) - common_len
+  downs <- if (common_len < length(to_parts)) {
+    to_parts[(common_len + 1):length(to_parts)]
+  } else {
+    character(0)
+  }
+  paste(c(rep("..", ups), downs), collapse = "/")
+}
+
 rtoqmd_dir <- function(dir_path,
                        title_prefix = NULL,
                        author = "Your name",
@@ -118,7 +164,7 @@ rtoqmd_dir <- function(dir_path,
   }
   
   # Get absolute path
-  dir_path <- normalizePath(dir_path, winslash = "/")
+  dir_path <- normalize_dir_path(dir_path)
   
   # Auto-enable book creation if output_html_dir is specified and render_html is TRUE
   if (is.null(create_book)) {
@@ -161,15 +207,50 @@ rtoqmd_dir <- function(dir_path,
   cli::cli_alert_success("Found {length(r_files)} R script{?s} to convert")
   cli::cli_h2("Converting files...")
   
+  # Determine output directory for .qmd files (defaults to dir_path)
+  has_output_dir <- !is.null(output_dir) && length(output_dir) > 0 && nzchar(output_dir)
+  qmd_output_dir <- if (has_output_dir) {
+    resolved_output_dir <- normalize_dir_path(output_dir, create = TRUE)
+    if (!dir.exists(resolved_output_dir)) {
+      cli::cli_alert_danger("Failed to create output directory: {.file {output_dir}}")
+      return(invisible(data.frame(
+        file = character(),
+        status = character(),
+        output = character(),
+        stringsAsFactors = FALSE
+      )))
+    }
+    resolved_output_dir
+  } else {
+    dir_path
+  }
+
+  # Create HTML output directory if specified and doesn't exist
+  has_output_html_dir <- !is.null(output_html_dir) && length(output_html_dir) > 0 && nzchar(output_html_dir)
+  if (has_output_html_dir) {
+    output_html_dir <- normalize_dir_path(output_html_dir, create = TRUE)
+    if (!dir.exists(output_html_dir)) {
+      cli::cli_alert_danger("Failed to create HTML output directory: {.file {output_html_dir}}")
+      return(invisible(data.frame(
+        file = character(),
+        status = character(),
+        output = character(),
+        stringsAsFactors = FALSE
+      )))
+    }
+  } else {
+    output_html_dir <- NULL
+  }
+
   # Clean up existing book files to prevent conflicts
   # If creating a book: clean to start fresh
   # If NOT creating a book: clean to prevent Quarto from detecting book structure during individual renders
-  quarto_yml <- file.path(dir_path, "_quarto.yml")
+  quarto_yml <- file.path(qmd_output_dir, "_quarto.yml")
   quarto_yml_backup <- NULL
   
   if (create_book) {
     # Remove old book files completely
-    index_qmd <- file.path(dir_path, "index.qmd")
+    index_qmd <- file.path(qmd_output_dir, "index.qmd")
     
     for (file_to_clean in c(index_qmd, quarto_yml)) {
       if (file.exists(file_to_clean)) {
@@ -181,24 +262,10 @@ rtoqmd_dir <- function(dir_path,
     # If not creating a book but _quarto.yml exists, backup and remove it temporarily
     # to prevent Quarto from treating individual file renders as book chapters
     if (file.exists(quarto_yml)) {
-      quarto_yml_backup <- file.path(dir_path, "_quarto.yml.backup")
+      quarto_yml_backup <- file.path(qmd_output_dir, "_quarto.yml.backup")
       file.copy(quarto_yml, quarto_yml_backup, overwrite = TRUE)
       unlink(quarto_yml)
       cli::cli_alert_info("Temporarily moved existing _quarto.yml to prevent book detection")
-    }
-  }
-  
-  # Create HTML output directory if specified and doesn't exist
-  if (!is.null(output_html_dir) && !dir.exists(output_html_dir)) {
-    dir.create(output_html_dir, recursive = TRUE, showWarnings = FALSE)
-    if (!dir.exists(output_html_dir)) {
-      cli::cli_alert_danger("Failed to create HTML output directory: {.file {output_html_dir}}")
-      return(invisible(data.frame(
-        file = character(),
-        status = character(),
-        output = character(),
-        stringsAsFactors = FALSE
-      )))
     }
   }
   
@@ -210,12 +277,25 @@ rtoqmd_dir <- function(dir_path,
     stringsAsFactors = FALSE
   )
   
+  dir_prefix <- if (endsWith(dir_path, "/")) dir_path else paste0(dir_path, "/")
+
   # Convert each file
   for (i in seq_along(r_files)) {
     r_file <- r_files[i]
+    r_file_norm <- normalizePath(r_file, winslash = "/")
+    rel_r_file <- if (startsWith(r_file_norm, dir_prefix)) {
+      substring(r_file_norm, nchar(dir_prefix) + 1)
+    } else {
+      basename(r_file_norm)
+    }
     
-    # Generate output filename
-    qmd_file <- sub("\\.R$", ".qmd", r_file, ignore.case = TRUE)
+    # Generate output filename inside qmd_output_dir preserving subdirectory structure
+    rel_qmd_file <- sub("\\.R$", ".qmd", rel_r_file, ignore.case = TRUE)
+    qmd_file <- file.path(qmd_output_dir, rel_qmd_file)
+    qmd_parent_dir <- dirname(qmd_file)
+    if (!dir.exists(qmd_parent_dir)) {
+      dir.create(qmd_parent_dir, recursive = TRUE, showWarnings = FALSE)
+    }
     
     # Extract title from filename if no prefix
     base_title <- tools::file_path_sans_ext(basename(r_file))
@@ -300,22 +380,18 @@ rtoqmd_dir <- function(dir_path,
     cli::cli_h2("Creating Quarto Book")
     
     # Determine book output directory
-    book_output_dir <- if (!is.null(output_dir)) {
-      output_dir
-    } else if (!is.null(output_html_dir)) {
+    book_output_dir <- if (!is.null(output_html_dir)) {
       output_html_dir
     } else {
-      file.path(dir_path, "_book")
+      file.path(qmd_output_dir, "_book")
     }
     
-    # Create book output directory if needed
-    if (!dir.exists(book_output_dir)) {
-      dir.create(book_output_dir, recursive = TRUE, showWarnings = FALSE)
-    }
+    # Create book output directory if needed and normalize
+    book_output_dir <- normalize_dir_path(book_output_dir, create = TRUE)
     
     # Clean up existing HTML files in output directory
     index_html_output <- file.path(book_output_dir, "index.html")
-    index_html_root <- file.path(dir_path, "index.html")
+    index_html_root <- file.path(qmd_output_dir, "index.html")
     
     for (html_file_to_clean in c(index_html_output, index_html_root)) {
       if (file.exists(html_file_to_clean)) {
@@ -324,14 +400,19 @@ rtoqmd_dir <- function(dir_path,
       }
     }
     
-    # Get successfully converted qmd files relative to dir_path
+    # Get successfully converted qmd files relative to qmd_output_dir
     successful_qmd <- results$output[results$status == "success"]
+    qmd_prefix <- if (endsWith(qmd_output_dir, "/")) qmd_output_dir else paste0(qmd_output_dir, "/")
     
     # Build chapter structure respecting directory hierarchy
     chapters <- list()
     for (qmd_file in successful_qmd) {
-      rel_path <- gsub(paste0("^", dir_path, "/?"), "", qmd_file)
-      rel_path <- gsub("\\\\", "/", rel_path)  # Normalize path separators
+      qmd_file_norm <- gsub("\\\\", "/", qmd_file)
+      rel_path <- if (startsWith(qmd_file_norm, qmd_prefix)) {
+        substring(qmd_file_norm, nchar(qmd_prefix) + 1)
+      } else {
+        basename(qmd_file_norm)
+      }
       
       # Extract directory structure
       path_parts <- strsplit(rel_path, "/")[[1]]
@@ -369,7 +450,7 @@ rtoqmd_dir <- function(dir_path,
     }
     
     # Create index.qmd (required for Quarto books)
-    index_path <- file.path(dir_path, "index.qmd")
+    index_path <- file.path(qmd_output_dir, "index.qmd")
     
     # Build index content based on language
     if (language == "fr") {
@@ -396,17 +477,11 @@ rtoqmd_dir <- function(dir_path,
     cli::cli_alert_success("Created: {.file {index_path}}")
     
     # Create _quarto.yml
-    # Calculate relative path from dir_path to book_output_dir
-    output_dir_for_yml <- if (startsWith(book_output_dir, dir_path)) {
-      # If book_output_dir is inside dir_path, use relative path
-      gsub(paste0("^", dir_path, "/?"), "", book_output_dir)
-    } else {
-      # If outside, use absolute path
-      book_output_dir
-    }
+    # Calculate relative path from qmd_output_dir to book_output_dir
+    output_dir_for_yml <- relative_dir_path(qmd_output_dir, book_output_dir)
     
     # Build _quarto.yml content manually to avoid yaml package boolean formatting issues
-    quarto_yml_path <- file.path(dir_path, "_quarto.yml")
+    quarto_yml_path <- file.path(qmd_output_dir, "_quarto.yml")
     
     # Convert booleans to proper YAML literals
     code_fold_yaml <- if (code_fold) "true" else "false"
@@ -457,7 +532,7 @@ rtoqmd_dir <- function(dir_path,
       tryCatch({
         old_wd <- getwd()
         on.exit(setwd(old_wd), add = TRUE)
-        setwd(dir_path)
+        setwd(qmd_output_dir)
         
         # Capture output but filter out WARNING lines
         output <- capture.output({

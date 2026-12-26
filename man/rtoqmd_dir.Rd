@@ -40,7 +40,7 @@ rtoqmd_dir(
 
 \item{render_html}{Logical, whether to render the .qmd files to HTML after creation (default: FALSE)}
 
-\item{output_html_dir}{Directory path for HTML output files (optional, defaults to same directory as .qmd files)}
+\item{output_html_dir}{Directory path for HTML output files (optional, defaults to same directory as .qmd files, or \code{_book} inside the book directory when \code{create_book = TRUE})}
 
 \item{open_html}{Logical, whether to open the HTML files in browser after rendering (default: FALSE)}
 
@@ -58,7 +58,7 @@ rtoqmd_dir(
 
 \item{book_title}{Title for the Quarto book (default: "R Scripts Documentation")}
 
-\item{output_dir}{Output directory for the book (required if create_book=TRUE, default: NULL uses input_dir/output)}
+\item{output_dir}{Output directory for generated .qmd files (and book files when \code{create_book = TRUE}). Defaults to NULL, which writes .qmd files in the same directories as the input R scripts.}
 
 \item{language}{Language for the documentation ("en" or "fr", default: "en")}
 
@@ -74,7 +74,8 @@ Invisibly returns a data frame with conversion results (file paths and status)
 \description{
 This function recursively searches for all R script files (.R) in a directory
 and its subdirectories, and converts each one to a Quarto markdown document (.qmd).
-The output files are created in the same directories as the input files.
+By default, output files are created in the same directories as the input files,
+or in \code{output_dir} if specified.
 }
 \details{
 Supports all features of \code{\link{rtoqmd}}, including:
