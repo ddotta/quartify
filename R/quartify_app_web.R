@@ -509,7 +509,7 @@ quartify_app_web <- function(launch.browser = TRUE, port = NULL) {
             
             rtoqmd_dir(
               dir_path = input_dir,
-              output_html_dir = if (!create_book_opt && input$render_html) output_dir else NULL,
+              output_html_dir = if (input$render_html) output_dir else NULL,
               title_prefix = if (title_val != "" && title_val != "My Analysis") paste0(title_val, " - ") else "",
               author = if (input$doc_author == "") "Your name" else input$doc_author,
               theme = theme_val,
@@ -518,7 +518,7 @@ quartify_app_web <- function(launch.browser = TRUE, port = NULL) {
               number_sections = input$number_sections,
               create_book = create_book_opt,
               book_title = title_val,
-              output_dir = if (create_book_opt) output_dir else NULL,
+              output_dir = NULL,
               language = rv$lang
             )
             
